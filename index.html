@@ -386,6 +386,98 @@
       transform: translateY(0);
     }
 
+    /* --- VENTANA EMERGENTE BLOQUEANTE DE AUTOCARGA AL 100% --- */
+    .preload-lock-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      background: rgba(2, 6, 23, 0.92);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      user-select: none;
+    }
+    .preload-lock-backdrop.open {
+      display: flex;
+    }
+    .preload-lock-card {
+      background: #0f172a;
+      border: 1.5px solid #3b82f6;
+      color: #f8fafc;
+      border-radius: 18px;
+      width: 100%;
+      max-width: 440px;
+      padding: 30px 26px;
+      box-shadow: 0 28px 65px rgba(0, 0, 0, 0.8);
+      text-align: center;
+    }
+    .preload-lock-spinner {
+      width: 50px;
+      height: 50px;
+      margin: 0 auto 14px;
+      border: 4px solid rgba(59, 130, 246, 0.22);
+      border-top-color: #38bdf8;
+      border-radius: 50%;
+      animation: spinPreload 0.85s linear infinite;
+    }
+    @keyframes spinPreload {
+      to { transform: rotate(360deg); }
+    }
+    .preload-lock-card h3 {
+      margin: 0 0 6px;
+      font-size: 19px;
+      font-weight: 800;
+      color: #ffffff;
+    }
+    .preload-lock-card p {
+      margin: 0 0 18px;
+      font-size: 13.5px;
+      color: #cbd5e1;
+      line-height: 1.45;
+    }
+    .preload-pct-big {
+      font-size: 38px;
+      font-weight: 900;
+      color: #38bdf8;
+      line-height: 1;
+      margin-bottom: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+    .preload-bar-track {
+      width: 100%;
+      height: 14px;
+      background: #1e293b;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid #334155;
+      margin-bottom: 10px;
+    }
+    .preload-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #2563eb 0%, #38bdf8 50%, #22c55e 100%);
+      transition: width 0.12s ease-out;
+    }
+    .preload-subcount {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #94a3b8;
+      font-variant-numeric: tabular-nums;
+    }
+    .preload-lock-note {
+      margin-top: 14px;
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #fde047;
+      background: rgba(234, 179, 8, 0.14);
+      border: 1px solid rgba(250, 204, 21, 0.35);
+      padding: 4px 11px;
+      border-radius: 999px;
+    }
+
     /* --- MODAL CONTRASEÑA (SIN USUARIO) --- */
     .pass-modal-backdrop {
       position: fixed;
@@ -2274,6 +2366,21 @@
     </div>
 
   <div id="toastBanner" class="toast-banner"></div>
+
+  <!-- VENTANA EMERGENTE BLOQUEANTE DE AUTOCARGA AL 100% -->
+  <div id="preloadLockBackdrop" class="preload-lock-backdrop" role="dialog" aria-modal="true" aria-labelledby="preloadLockTitle">
+    <div class="preload-lock-card">
+      <div class="preload-lock-spinner"></div>
+      <h3 id="preloadLockTitle">Cargando Previsualizaciones</h3>
+      <p>Descargando y decodificando todas las fotos de conductores en caché para visualización instantánea.</p>
+      <div id="preloadPctBig" class="preload-pct-big">0%</div>
+      <div class="preload-bar-track">
+        <div id="preloadBarFill" class="preload-bar-fill"></div>
+      </div>
+      <div id="preloadSubcount" class="preload-subcount">0 / 0 imágenes cargadas</div>
+      <div class="preload-lock-note">⏳ Por favor espera hasta llegar al 100%</div>
+    </div>
+  </div>
 
   <!-- MODAL CONTRASEÑA PARA BÚSQUEDA RÁPIDA (SIN USUARIO) -->
   <div id="passModalBackdrop" class="pass-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="passModalTitle">
@@ -4540,7 +4647,9 @@
         tituloEl.textContent = TITULOS_VISTAS[nombreTab];
       }
 
-      if (nombreTab === 'checklist') {
+      if (nombreTab === 'conductores' && typeof autocargarImagenesConductoresUnaVez === 'function') {
+        autocargarImagenesConductoresUnaVez();
+      } else if (nombreTab === 'checklist') {
         renderizarChecklistUnidad();
       } else if (nombreTab === 'juegos') {
         renderizarTablaRanking();
@@ -4875,7 +4984,7 @@
               <input type="checkbox" class="select-check" title="Seleccionar registro" ${isChecked ? 'checked' : ''}>
               <button type="button" class="btn-hide-corner" data-action="hide" title="Ocultar tarjeta">Ocultar</button>
               <div class="img-container">
-                <img src="${safeSrc}" alt="${safeName}" loading="lazy">
+                <img src="${safeSrc}" alt="${safeName}" loading="${(config.galeriaId === 'galeria' && conductoresAutocargaEjecutada) ? 'eager' : 'lazy'}">
               </div>
               <div class="card-body">
                 <button type="button" class="card-corner-btn btn-expand-quick" data-action="expand" title="Expandir imagen" aria-label="Expandir imagen">${ICONO_EXPANDIR_SVG}</button>
@@ -5032,6 +5141,136 @@
       btnOcultarSeleccionId: 'btnOcultarSeleccion',
       countSeleccionId: 'countSeleccion'
     });
+
+    // Autocarga completa al 100% de todas las previsualizaciones con ventana emergente bloqueante
+    let conductoresAutocargaEjecutada = false;
+    let autocargaEnProgreso = false;
+    const cachePrecargaConductores = [];
+    const urlsPrecargadasExito = new Set();
+
+    function estaAutocargaBloqueando() {
+      const modal = document.getElementById('preloadLockBackdrop');
+      return autocargaEnProgreso || (modal && modal.classList.contains('open'));
+    }
+
+    function autocargarImagenesConductoresUnaVez() {
+      if (conductoresAutocargaEjecutada) return;
+      conductoresAutocargaEjecutada = true;
+
+      const ocultos = cargarOcultos(STORAGE_KEY);
+      const listasAValidar = [datos, datosTLinea, datosGerentes];
+      const urlsUnicas = new Set();
+
+      listasAValidar.forEach(lista => {
+        if (!Array.isArray(lista)) return;
+        lista.forEach((item, idx) => {
+          const key = `${item.nombre}__${item.url}__${idx}`;
+          if (ocultos.has(key)) return;
+          const resuelta = resolverUrlImagen(item.url);
+          if (resuelta && !resuelta.startsWith('data:image/svg+xml')) {
+            urlsUnicas.add(resuelta);
+          }
+        });
+      });
+
+      const listaUrls = Array.from(urlsUnicas);
+      const total = listaUrls.length;
+      if (total === 0) return;
+
+      const backdrop = document.getElementById('preloadLockBackdrop');
+      const pctBigEl = document.getElementById('preloadPctBig');
+      const barFillEl = document.getElementById('preloadBarFill');
+      const subcountEl = document.getElementById('preloadSubcount');
+
+      autocargaEnProgreso = true;
+      if (pctBigEl) pctBigEl.textContent = '0%';
+      if (barFillEl) barFillEl.style.width = '0%';
+      if (subcountEl) subcountEl.textContent = `0 / ${total} previsualizaciones cargadas`;
+      if (backdrop) backdrop.classList.add('open');
+
+      let completadas = 0;
+      const CONCURRENCIA = 12;
+      let indiceCola = 0;
+      let finalizadoTotal = false;
+
+      function actualizarProgresoUI() {
+        const pct = Math.min(100, Math.floor((completadas / total) * 100));
+        if (pctBigEl) pctBigEl.textContent = `${pct}%`;
+        if (barFillEl) barFillEl.style.width = `${pct}%`;
+        if (subcountEl) subcountEl.textContent = `${completadas} / ${total} previsualizaciones cargadas`;
+      }
+
+      function concluirAutocargaAl100() {
+        if (finalizadoTotal) return;
+        finalizadoTotal = true;
+
+        if (pctBigEl) pctBigEl.textContent = '100%';
+        if (barFillEl) barFillEl.style.width = '100%';
+        if (subcountEl) subcountEl.textContent = `${total} / ${total} previsualizaciones cargadas`;
+
+        // Renderiza las galerías ya con todas las imágenes precargadas en caché y loading="eager"
+        gestorConductores.filtrar();
+        gestorGerentes.filtrar();
+        document.querySelectorAll('#galeria img, #galeriaGerentes img').forEach(imgEl => {
+          imgEl.loading = 'eager';
+          imgEl.setAttribute('loading', 'eager');
+        });
+
+        setTimeout(() => {
+          autocargaEnProgreso = false;
+          if (backdrop) backdrop.classList.remove('open');
+          mostrarMensaje(`¡Previsualizaciones cargadas al 100% (${total}/${total})!`);
+        }, 380);
+      }
+
+      function procesarSiguiente() {
+        if (indiceCola >= total) {
+          if (completadas >= total) {
+            concluirAutocargaAl100();
+          }
+          return;
+        }
+
+        const url = listaUrls[indiceCola++];
+        const preImg = new Image();
+        preImg.decoding = 'async';
+        cachePrecargaConductores.push(preImg);
+
+        let resuelto = false;
+        const timerSeguridad = setTimeout(() => {
+          marcarTerminada(false);
+        }, 12000);
+
+        function marcarTerminada(exito) {
+          if (resuelto) return;
+          resuelto = true;
+          clearTimeout(timerSeguridad);
+          if (exito) urlsPrecargadasExito.add(url);
+          completadas++;
+          actualizarProgresoUI();
+          if (completadas >= total) {
+            concluirAutocargaAl100();
+          } else {
+            procesarSiguiente();
+          }
+        }
+
+        preImg.onload = () => {
+          if (typeof preImg.decode === 'function') {
+            preImg.decode().then(() => marcarTerminada(true)).catch(() => marcarTerminada(true));
+          } else {
+            marcarTerminada(true);
+          }
+        };
+        preImg.onerror = () => marcarTerminada(false);
+        preImg.src = url;
+      }
+
+      const workers = Math.min(CONCURRENCIA, total);
+      for (let i = 0; i < workers; i++) {
+        procesarSiguiente();
+      }
+    }
 
     const gestorGerentes = crearGestorGaleria({
       storageKey: GERENTES_STORAGE_KEY,
@@ -6479,6 +6718,12 @@
 
       // Teclado global (Esc, Flechas y Espacio)
       window.addEventListener('keydown', (e) => {
+        if (estaAutocargaBloqueando()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+
         const passBackdrop = document.getElementById('passModalBackdrop');
         if (passBackdrop && passBackdrop.classList.contains('open')) {
           if (e.key === 'Escape') {
@@ -6548,6 +6793,7 @@
       enlazarEventos();
       actualizarEstadoExcelUI();
       gestorConductores.filtrar();
+      autocargarImagenesConductoresUnaVez();
       renderizarChecklistUnidad();
       gestorGerentes.filtrar();
       poblarSelectGerencias();
